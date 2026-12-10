@@ -68,8 +68,17 @@ class NativeGatewayTests(unittest.TestCase):
         self.stack.enter_context(patch('gateway.session_authorities.authority_for_home',
                                       side_effect=lambda host, home: self.authority if home == self.home else None))
         self.pending = []
-        self.stack.enter_context(patch('hermes_state_runtime.list_session_admissions',
-                                      side_effect=lambda *a, **kw: self.pending))
+        if importlib.util.find_spec('hermes_state_runtime') is not None:
+            self.stack.enter_context(patch('hermes_state_runtime.list_session_admissions',
+                                          side_effect=lambda *a, **kw: self.pending))
+        else:
+            # Persistence-store cores: the FIFO is read through authority.persistence.admissions,
+            # keyed by the lineage owner the core's admission_owner resolves.
+            self.admission_queries = []
+            self.authority.persistence = SimpleNamespace(admissions=SimpleNamespace(
+                list=lambda *, session_id: self.admission_queries.append(session_id) or self.pending))
+            self.stack.enter_context(patch('gateway.session_authorities.admission_owner',
+                                          side_effect=lambda authority, sid: f'owner-of-{sid}'))
         self.receiver: Any = None
 
     def stores(self):
@@ -109,6 +118,8 @@ class NativeGatewayTests(unittest.TestCase):
         self.assertNotIn('UNTRUSTED BODY', call['content'])
         self.assertEqual(self.receiver.wakes.status(row['id'])['state'], 'queued')
         self.assertEqual(self.receiver.mailbox.status(row['id'])['status'], 'queued')
+        if hasattr(self, 'admission_queries'):
+            self.assertEqual(set(self.admission_queries), {'owner-of-recipient'})
 
     def test_busy_queued_controls_compression_and_unknown_recipient_defer(self):
         row = self.message()

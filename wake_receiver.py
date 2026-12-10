@@ -225,7 +225,6 @@ class GatewayReceiver(Receiver):
     def _tick_gateway(self):
         from gateway.config import Platform
         from gateway.session_authorities import authority_for_home
-        from hermes_state_runtime import list_session_admissions
 
         registered = self.ctx._manager._gateway_message_injector
         if registered is None or self.stop_event.is_set():
@@ -249,7 +248,7 @@ class GatewayReceiver(Receiver):
                     or live.controls.pending or live.claim_gate.locked()
                     or live.mutation_lock.locked()):
                 continue
-            if list_session_admissions(authority.db, session_id=stored_id):
+            if _pending_admissions(authority, stored_id):
                 continue
             for row in self.wakes.pending(self.profile, stored_id, limit=20):
                 mid = row["message_id"]
@@ -274,6 +273,18 @@ class GatewayReceiver(Receiver):
                     self.wakes.finish(mid, "unknown", "exception after durable dispatch claim")
                     log.exception("mailbox native injection failed; automatic retry suppressed")
                 break
+
+
+def _pending_admissions(authority, stored_id):
+    """Queued/started/unknown admissions of the session's FIFO, read the way the owning core does."""
+    persistence = getattr(authority, "persistence", None)
+    if persistence is None:
+        # Cores before the persistence store (pinned Hermes v0.22.x) keep it in hermes_state_runtime.
+        from hermes_state_runtime import list_session_admissions
+        return list_session_admissions(authority.db, session_id=stored_id)
+    # Newer cores key admissions by the conversation's lineage owner, not its physical row.
+    from gateway.session_authorities import admission_owner
+    return persistence.admissions.list(session_id=admission_owner(authority, stored_id))
 
 
 def _tui_server():
