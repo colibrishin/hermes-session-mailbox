@@ -20,6 +20,8 @@ hermes -p <profile> plugins install colibrishin/hermes-session-mailbox --enable
 
 Start a new session after installation. No extra Python dependencies are needed.
 
+For incoming mail to start a turn in an idle Desktop session, [enable idle wake](#enable-desktop-idle-wake) in the recipient's profile.
+
 Upgrading from 1.x? See [MIGRATION.md](MIGRATION.md).
 
 ## Use
@@ -36,18 +38,17 @@ to find an address. Use `session_search` only when you also need transcript/work
 
 The tools are `session_mailbox_list_sessions`, `session_mailbox_send`, `session_mailbox_inbox`, `session_mailbox_ack`, and `session_mailbox_message_status`.
 
-## Optional idle wake
+## Enable Desktop idle wake
 
-Mailbox storage, inbox reads and explicit ACKs need no configuration. Canonical
-Desktop/local-session idle wake is a separate opt-in in the recipient profile.
-It uses Hermes's native plugin injection, not a
-bridge or a second submit. Enable it in the recipient profile:
+Run this in the recipient's profile so incoming mail can start a turn in an
+idle Desktop session:
 
 ```text
 hermes config set plugins.entries.session-mailbox-bundle.allow_gateway_injection true
 ```
 
 For a named recipient profile, add `-p <profile>` after `hermes` in this command.
+Sending mail, reading the inbox, and acknowledging messages do not require this setting.
 The receiver waits for its native host during startup. Messaging-platform lane
 keys are not used by this path because they can rotate to another conversation.
 Legacy TUI sessions retain their existing submit path; a wake uses only one path.
@@ -55,7 +56,7 @@ Native `queued` records scheduling acceptance, not confirmed admission or execut
 
 ## Settings
 
-Default mailbox operations need no configuration; Desktop idle wake requires the opt-in above. Profiles share `<hermes_root>/session-mailbox/mailbox.sqlite3`, where `hermes_root` is the global Hermes data directory.
+Profiles share `<hermes_root>/session-mailbox/mailbox.sqlite3`, where `hermes_root` is the global Hermes data directory.
 
 To use a different mailbox, set the same absolute path in each participating profile:
 
