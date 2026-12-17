@@ -255,6 +255,81 @@ class NativeGatewayTests(unittest.TestCase):
                     plugin_home=self.home))
         self.assertFalse(result)
 
+    def core_restore(self, restore):
+        """The core's ``restore_retired``, also on pinned cores that predate session retirement."""
+        module = SimpleNamespace(restore_retired=restore)
+        return patch.dict(sys.modules, {'gateway.session_retirement': module})
+
+    def test_retired_recipient_is_restored_through_the_core_then_woken(self):
+        row = self.message()
+        del self.authority.sessions['recipient']
+        self.authority.retired_local = {'recipient'}
+        restored = []
+
+        def restore(authority, sid):
+            restored.append(sid)
+            authority.sessions[sid] = self.live
+            authority.retired_local.discard(sid)
+
+        with self.core_restore(restore):
+            self.receiver.tick()
+        self.assertEqual(restored, ['recipient'])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0]['session_key'], self.live.route)
+        self.assertEqual(self.receiver.wakes.status(row['id'])['state'], 'queued')
+
+    def test_refused_restore_backs_off_and_leaves_the_wake_pending(self):
+        row = self.message()
+        del self.authority.sessions['recipient']
+        self.authority.retired_local = {'recipient'}
+        attempts = []
+
+        def refuse(authority, sid):
+            attempts.append(sid)
+            raise RuntimeError('refused by the core')  # AuthorityRefusal in cores that retire
+
+        now = [1000.0]
+        with self.core_restore(refuse), \
+                patch.object(wake.time, 'monotonic', side_effect=lambda: now[0]):
+            with self.assertLogs('session_mailbox.wake', level='ERROR') as logs:
+                self.receiver.tick()
+                self.receiver.tick()
+            self.assertEqual(len(logs.records), 1)
+            self.assertEqual(attempts, ['recipient'])
+            now[0] += wake.RESTORE_BACKOFF_S
+            with self.assertLogs('session_mailbox.wake', level='ERROR'):
+                self.receiver.tick()
+        self.assertEqual(attempts, ['recipient', 'recipient'])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.receiver.wakes.status(row['id'])['state'], 'pending')
+
+    def test_restore_is_bounded_and_only_for_sessions_the_core_retired(self):
+        sessions = [f'retired-{i:02d}' for i in range(wake.RESTORE_LIMIT + 5)]
+        (self.home / 'runtime' / 'active_sessions.json').write_text(json.dumps({'entries': [
+            {'session_id': sid} for sid in ('sender', 'recipient', 'never-live', *sessions)]}), encoding='utf-8')
+        for sid in ('never-live', *sessions):
+            self.message(session=sid, key=sid)
+        self.authority.retired_local = set(sessions)
+        restored = []
+        with self.core_restore(lambda authority, sid: restored.append(sid)):
+            self.receiver.tick()
+        self.assertEqual(restored, sessions[:wake.RESTORE_LIMIT])
+        self.assertEqual(self.calls, [])
+
+    def test_pending_recipients_are_distinct_oldest_first_and_per_profile(self):
+        (self.home / 'runtime' / 'active_sessions.json').write_text(json.dumps({'entries': [
+            {'session_id': sid} for sid in ('sender', 'recipient', 'second')]}), encoding='utf-8')
+        self.message(session='second', key='a')
+        first = self.message(session='recipient', key='b')
+        self.message(session='second', key='c')
+        wakes = self.receiver.wakes
+        self.assertEqual(wakes.pending_recipients('default'), ['second', 'recipient'])
+        self.assertEqual(wakes.pending_recipients('other'), [])
+        wakes.finish(first['id'], 'acknowledged')
+        self.assertEqual(wakes.pending_recipients('default'), ['second'])
+        with self.assertRaises(ValueError):
+            wakes.pending_recipients('Bad Profile')
+
     def test_rotated_or_messaging_route_never_injects(self):
         row = self.message()
         self.live.source.chat_id = 'new-conversation'

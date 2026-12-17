@@ -459,6 +459,17 @@ class WakeStore(_Store):
                 "SELECT * FROM wakes WHERE recipient_profile=? AND recipient_session=? AND state='pending' "
                 "ORDER BY created_at,message_id LIMIT ?", (profile, session, limit))]
 
+    def pending_recipients(self, profile, limit=MAX_PAGE):
+        """Sessions of *profile* with a pending wake, oldest pending first."""
+        if not isinstance(profile, str) or not PROFILE_RE.fullmatch(profile):
+            raise ValueError("invalid exact profile name")
+        bounded_int(limit, "limit")
+        with self._connection() as db:
+            return [row[0] for row in db.execute(
+                "SELECT recipient_session FROM wakes WHERE recipient_profile=? AND state='pending' "
+                "GROUP BY recipient_session ORDER BY MIN(created_at),recipient_session LIMIT ?",
+                (profile, limit))]
+
     def claim(self, mid, owner_key):
         mid = message_uuid(mid)
         if not isinstance(owner_key, str) or not 1 <= len(owner_key) <= 384:
