@@ -15,6 +15,9 @@ import threading
 import time
 
 log = logging.getLogger("session_mailbox.wake")
+# Retired recipients brought back per scan, and how long a refused one is left alone.
+RESTORE_LIMIT = 20
+RESTORE_BACKOFF_S = 60.0
 _MONITORS = {}
 _MONITOR_LOCK = threading.Lock()
 
@@ -173,6 +176,8 @@ class GatewayReceiver(Receiver):
         self.stop_event = threading.Event()
         self.thread = None
         self.last_error_at = 0.0
+        self.restore_refused = {}  # session -> monotonic time its next restore may run
+        self.restore_unavailable = False
 
     # Opened lazily: a cold start must not create databases before its host exists.
     @cached_property
@@ -232,6 +237,7 @@ class GatewayReceiver(Receiver):
         authority = authority_for_home(registered[0], self.home)
         if authority is None or authority.retiring:
             return
+        self._restore_retired_recipients(authority)
         for stored_id, live in list(authority.sessions.items()):
             if self.stop_event.is_set():
                 return
@@ -273,6 +279,46 @@ class GatewayReceiver(Receiver):
                     self.wakes.finish(mid, "unknown", "exception after durable dispatch claim")
                     log.exception("mailbox native injection failed; automatic retry suppressed")
                 break
+
+    def _restore_retired_recipients(self, authority):
+        """Bring back idle local conversations the core retired from memory while mail waits.
+
+        The core drops a conversation nobody views and nothing runs in from ``authority.sessions``
+        (gateway/session_retirement.py) and restores it only when an RPC or admission touches it.
+        Native injection resolves only in-memory sessions, so without this a waiting wake stays
+        pending until someone opens the tab. Only sessions the core itself retired are restored,
+        through its own ``restore_retired`` (receipt checks, re-retire timer)."""
+        retired = getattr(authority, "retired_local", None)
+        if not retired:
+            return
+        try:
+            from gateway.session_retirement import restore_retired
+        except ImportError:
+            if not self.restore_unavailable:
+                self.restore_unavailable = True
+                log.warning("mailbox wake: this Hermes core has no restore_retired; "
+                            "retired recipients wake only when reopened")
+            return
+        now = time.monotonic()
+        for sid, until in list(self.restore_refused.items()):
+            if until <= now:
+                del self.restore_refused[sid]
+        restored = 0
+        for sid in self.wakes.pending_recipients(self.profile):
+            if restored >= RESTORE_LIMIT or self.stop_event.is_set():
+                return
+            if sid in authority.sessions or sid not in retired or sid in self.restore_refused:
+                continue
+            try:
+                restore_retired(authority, sid)
+            except Exception:
+                self.restore_refused[sid] = now + RESTORE_BACKOFF_S
+                log.exception("mailbox wake: restoring retired session %s refused; retry in %.0fs",
+                              sid, RESTORE_BACKOFF_S)
+                continue
+            restored += 1
+            if sid in authority.sessions:
+                log.info("mailbox wake: restored retired session %s for pending mail", sid)
 
 
 def _pending_admissions(authority, stored_id):
