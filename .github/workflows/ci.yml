@@ -64,6 +64,21 @@ jobs:
           hermes-ref: 4d04303818b61bf3aa09278af48356315515965b
           test-script: plugin/tests/native_gateway.py
 
+  native-retired-wake:
+    name: native wake of a retired session (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: plugin
+          persist-credentials: false
+      - uses: ./plugin/.github/actions/hermes-interface
+        with:
+          # First verified core with idle-session retirement (gateway/session_retirement.py).
+          hermes-ref: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
+          test-script: plugin/tests/native_retired_wake.py
+
   latest:
     name: latest Hermes main (ubuntu-latest, non-blocking)
     if: github.event_name != 'pull_request'
@@ -82,3 +97,7 @@ jobs:
         if: ${{ !cancelled() && env.HERMES_TEST_PYTHON != '' }}
         shell: bash
         run: '"$HERMES_TEST_PYTHON" plugin/tests/native_gateway.py'
+      - name: Native retired-session wake
+        if: ${{ !cancelled() && env.HERMES_TEST_PYTHON != '' }}
+        shell: bash
+        run: '"$HERMES_TEST_PYTHON" plugin/tests/native_retired_wake.py'

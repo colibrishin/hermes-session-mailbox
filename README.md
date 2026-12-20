@@ -93,10 +93,13 @@ python -B tests/reload_regression.py
 python -B tests/session_listing.py
 python -B tests/public_responses.py
 python -B tests/native_gateway.py
+python -B tests/native_retired_wake.py
 ```
 
 They need an installed Hermes interface; `native_gateway.py` requires the canonical
-Desktop interface (CI pins `4d04303818b61bf3aa09278af48356315515965b`).
+Desktop interface (CI pins `4d04303818b61bf3aa09278af48356315515965b`), and
+`native_retired_wake.py` a core with idle-session retirement (CI pins
+`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`).
 For the legacy installer/profile/real-submit suite, run `python -B tests/run.py`
 with the compatible CI legacy pin (`d923a5eb487a17c0a68801bba9ef0f56c81040a8`).
 Use a dedicated Hermes source checkout and Python 3.14 venv **outside all real
